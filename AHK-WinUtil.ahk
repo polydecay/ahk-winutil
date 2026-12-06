@@ -1,109 +1,121 @@
-; --------------------------------------------------------------------
-; region Global Configuration
-
-; AHK configuration.
-#NoEnv
+#Requires AutoHotkey v2.0
 #NoTrayIcon
-#SingleInstance, force
-SetTitleMatchMode, 2
-StringCaseSense, On
-AutoTrim, Off
-SetWinDelay, 25
-
-; GLobal variables.
-global G_Version := "0.1.0"
-global G_CapsLockRebind := true
-
-; endregion
+#SingleInstance Force
 
 ; --------------------------------------------------------------------
-; region Keybindings
+; #region Global Configuration
+
+SetTitleMatchMode 2
+SetWinDelay 25
+
+global G_Version := "0.2.0"
+global G_CapsLockRebind := true
+global G_HelpGui := 0
+global G_FullscreenRestore := Map()
+
+; #endregion
+
+; --------------------------------------------------------------------
+; #region Keybindings
 
 ; + = Shift, ^ = Ctrl, ! = Alt, # = WinKey
 
-Pause:: Return
-Pause & Esc:: Suspend, Toggle
-Pause & r:: Reload
-Pause & h:: PrintHelp()
-Pause & i:: PrintWindowInfo(GetWindow())
-Pause & CapsLock:: G_CapsLockRebind := !G_CapsLockRebind
+#SuspendExempt
+Pause::return
+Pause & Esc::Suspend
+Pause & r::Reload
+Pause & h::PrintHelp()
+Pause & i::IgnoreWindowErrors(() => PrintWindowInfo(GetWindow("MouseWin")))
+Pause & CapsLock::ToggleCapsLockRebind()
+#SuspendExempt False
 
-~MButton & LButton:: SmartDragWindow()
-~MButton & RButton:: SmartDragResizeWindow()
+~MButton & LButton::IgnoreWindowErrors(SmartDragWindow)
+~MButton & RButton::IgnoreWindowErrors(SmartDragResizeWindow)
 
-#MButton:: ToggleWindowAlwaysOnTop(GetWindow("MouseWin"))
-#LButton:: ToggleWindowCaption(GetWindow("MouseWin"))
-#RButton:: ToggleWindowBorders(GetWindow("MouseWin"))
-+#LButton:: ToggleWindowCaption(GetWindow("MouseWin"), true)
-+#RButton:: ToggleWindowBorders(GetWindow("MouseWin"), true)
+#MButton::IgnoreWindowErrors(() => ToggleWindowAlwaysOnTop(GetWindow("MouseWin")))
+#LButton::IgnoreWindowErrors(() => ToggleWindowCaption(GetWindow("MouseWin")))
+#RButton::IgnoreWindowErrors(() => ToggleWindowBorders(GetWindow("MouseWin")))
++#LButton::IgnoreWindowErrors(() => ToggleWindowCaption(GetWindow("MouseWin"), true))
++#RButton::IgnoreWindowErrors(() => ToggleWindowBorders(GetWindow("MouseWin"), true))
 
-#w:: CloseWindow(GetWindow())
-#a:: ToggleWindowAlwaysOnTop(GetWindow())
-#s:: InteractiveWindowMove(GetWindow())
-#t:: InteractiveWindowTransparency(GetWindow())
-#c:: CenterWindow(GetWindow(), GetMouseMonitor())
-#f:: FullscreenWindow(GetWindow(), GetMouseMonitor())
+#w::IgnoreWindowErrors(() => CloseWindow(GetWindow()))
+#a::IgnoreWindowErrors(() => ToggleWindowAlwaysOnTop(GetWindow()))
+#s::IgnoreWindowErrors(() => InteractiveWindowMove(GetWindow()))
+#t::IgnoreWindowErrors(() => InteractiveWindowTransparency(GetWindow()))
+#c::IgnoreWindowErrors(() => CenterWindow(GetWindow(), GetMouseMonitor()))
+#f::IgnoreWindowErrors(() => FullscreenWindow(GetWindow(), GetMouseMonitor()))
 
-+#z:: SetWindowRegion(GetWindow())
-+#x:: ClearWindowRegion(GetWindow())
++#z::IgnoreWindowErrors(() => SetWindowRegion(GetWindow()))
++#x::IgnoreWindowErrors(() => ClearWindowRegion(GetWindow()))
 
 ^+!LButton::
-	While GetKeyState("LButton", "P") {
+{
+	while GetKeyState("LButton", "P") {
 		Click
 		Sleep 2
 	}
-Return
+}
 
-#if (G_CapsLockRebind)
-	*CapsLock:: SendInput {Blind}{Shift Down}{Ctrl Down}{Alt Down}
-	*CapsLock Up:: SendInput {Blind}{Shift Up}{Ctrl Up}{Alt Up}
-#if
+#HotIf G_CapsLockRebind
+*CapsLock::Send "{Blind}{Shift Down}{Ctrl Down}{Alt Down}"
+*CapsLock Up::Send "{Blind}{Shift Up}{Ctrl Up}{Alt Up}"
+#HotIf
 
 ; Zoom the whole UI instead of just the editor font size in Visual Studio Code with Ctrl + Mouse Wheel.
-#IfWinActive Visual Studio Code
-	^WheelUp:: SendInput ^+{=}
-	^WheelDown:: SendInput ^-
-#IfWinActive
+#HotIf WinActive("- Visual Studio Code") or WinActive("- VSCode")
+^WheelUp::Send "^+{=}"
+^WheelDown::Send "^-"
+#HotIf
 
-; endregion
-
-; --------------------------------------------------------------------
-; region Temporary Hacks
-
-#if (A_ComputerName == "PD-DESKTOP")
-	; Throttle mouse back button because of faulty hardware causing double clicks.
-	XButton1::
-		if (A_TimeSincePriorHotkey < 150) {
-			Return
-		}
-
-		Send {XButton1 Down}
-		KeyWait XButton1
-		Send {XButton1 Up}
-	Return
-#if
-
-; endregion
+; #endregion
 
 ; --------------------------------------------------------------------
-; region Window Resizing/Positioning Functions
+; #region Temporary Hacks
+
+#HotIf A_ComputerName == "PD-DESKTOP"
+XButton1::
+{
+	if A_TimeSincePriorHotkey < 150 {
+		return
+	}
+
+	Send "{XButton1 Down}"
+	KeyWait "XButton1"
+	Send "{XButton1 Up}"
+}
+#HotIf
+
+; #endregion
+
+; --------------------------------------------------------------------
+; #region Window Resizing/Positioning Functions
 
 SmartDragWindow() {
 	DpiContext := PushPerMonitorDpiAwareness()
-	CoordMode, Mouse
-	MouseGetPos, MouseX, MouseY, MouseWin
-	WinGetPos, X, Y, W, H, ahk_id %MouseWin%
+	try {
+		CoordMode "Mouse", "Screen"
+		MouseGetPos &MouseX, &MouseY, &MouseWin
 
-	if (IsProtectedWindow(MouseWin)) {
+		; Cancel browser auto-scroll before dragging. Firefox shows its auto-scroll orb as a separate window, so re-query the target window after sending Esc.
+		if IsBrowserWindow(MouseWin) {
+			Send "{Esc Down}{Esc Up}"
+			Sleep 2
+			MouseGetPos &MouseX, &MouseY, &MouseWin
+		}
+
+		if IsProtectedWindow(MouseWin) {
+			return
+		}
+
+		WinGetPos &X, &Y, &W, &H, WindowId(MouseWin)
+	} finally {
 		PopPerMonitorDpiAwareness(DpiContext)
-		Return
 	}
 
 	EdgeSize := 16
-	PopPerMonitorDpiAwareness(DpiContext)
-	if ((MouseX - X < EdgeSize) or (X + W - MouseX < EdgeSize)) {
+	if ((MouseX - X < EdgeSize) || (X + W - MouseX < EdgeSize)) {
 		DragWindow("X")
-	} else if ((MouseY - Y < EdgeSize) or (Y + H - MouseY < EdgeSize)) {
+	} else if ((MouseY - Y < EdgeSize) || (Y + H - MouseY < EdgeSize)) {
 		DragWindow("Y")
 	} else {
 		DragWindow()
@@ -112,63 +124,66 @@ SmartDragWindow() {
 
 DragWindow(Constraint := "") {
 	DpiContext := PushPerMonitorDpiAwareness()
-	CoordMode, Mouse
-	SetWinDelay, 0 ; Reduce the WinDelay to make the dragging smoother.
+	CoordMode "Mouse", "Screen"
+	SavedWinDelay := A_WinDelay
+	SetWinDelay 0
 
-	MouseGetPos, MouseLastX, MouseLastY, MouseWin
+	MouseGetPos &MouseLastX, &MouseLastY, &MouseWin
 
-	if (IsProtectedWindow(MouseWin)) {
-		PopPerMonitorDpiAwareness(DpiContext)
-		Return
-	}
-
-	; Abort if the window is maximized.
-	WinGet, WinStatus, MinMax, ahk_id %MouseWin%
-	if (WinStatus != 0) {
-		PopPerMonitorDpiAwareness(DpiContext)
-		return
-	}
-
-	; Sends middle mouse button click to cancel any action that was started
-	; by the initial click. (Useful in chrome and firefox.)
-	GetKeyState, MButtonState, MButton
-	if (MButtonState = "D") {
-		Send {MButton down}
-		Send {MButton up}
-	}
-
-	While GetKeyState("LButton", "P") {
-		MouseGetPos, MouseX, MouseY
-		if ((MouseX == MouseLastX) and (MouseY == MouseLastY)) {
-			Continue
+	try {
+		if IsProtectedWindow(MouseWin) {
+			return
 		}
 
-		WinGetPos, X, Y,,, ahk_id %MouseWin%
-
-		if (not Constraint) {
-			WinMove, ahk_id %MouseWin%,, X + MouseX - MouseLastX, Y + MouseY - MouseLastY
-		} else if (Constraint == "X") {
-			WinMove, ahk_id %MouseWin%,, X + MouseX - MouseLastX
-		} else if (Constraint == "Y") {
-			WinMove, ahk_id %MouseWin%,,, Y + MouseY - MouseLastY
+		if WinGetMinMax(WindowId(MouseWin)) != 0 {
+			return
 		}
 
-		MouseLastX := MouseX
-		MouseLastY := MouseY
-	}
+		while GetKeyState("LButton", "P") {
+			MouseGetPos &MouseX, &MouseY
+			if (MouseX == MouseLastX && MouseY == MouseLastY) {
+				continue
+			}
 
-	PopPerMonitorDpiAwareness(DpiContext)
+			WinGetPos &X, &Y,,, WindowId(MouseWin)
+
+			if !Constraint {
+				WinMove X + MouseX - MouseLastX, Y + MouseY - MouseLastY, , , WindowId(MouseWin)
+			} else if (Constraint == "X") {
+				WinMove X + MouseX - MouseLastX, , , , WindowId(MouseWin)
+			} else if (Constraint == "Y") {
+				WinMove , Y + MouseY - MouseLastY, , , WindowId(MouseWin)
+			}
+
+			MouseLastX := MouseX
+			MouseLastY := MouseY
+		}
+	} finally {
+		SetWinDelay SavedWinDelay
+		PopPerMonitorDpiAwareness(DpiContext)
+	}
 }
 
 SmartDragResizeWindow() {
 	DpiContext := PushPerMonitorDpiAwareness()
-	CoordMode, Mouse
-	MouseGetPos, MouseX, MouseY, MouseWin
-	WinGetPos, X, Y, W, H, ahk_id %MouseWin%
+	try {
+		CoordMode "Mouse", "Screen"
+		MouseGetPos &MouseX, &MouseY, &MouseWin
 
-	if (IsProtectedWindow(MouseWin)) {
+		; Cancel browser auto-scroll before dragging. Firefox shows its auto-scroll orb as a separate window, so re-query the target window after sending Esc.
+		if IsBrowserWindow(MouseWin) {
+			Send "{Esc Down}{Esc Up}"
+			Sleep 2
+			MouseGetPos &MouseX, &MouseY, &MouseWin
+		}
+
+		if IsProtectedWindow(MouseWin) {
+			return
+		}
+
+		WinGetPos &X, &Y, &W, &H, WindowId(MouseWin)
+	} finally {
 		PopPerMonitorDpiAwareness(DpiContext)
-		Return
 	}
 
 	EdgeSize := 16
@@ -181,93 +196,80 @@ SmartDragResizeWindow() {
 	}
 
 	if (MouseX - X < EdgeSize) {
-		Constraint := Constraint . "Left"
+		Constraint .= "Left"
 	} else if (X + W - MouseX < EdgeSize) {
-		Constraint := Constraint . "Right"
+		Constraint .= "Right"
 	}
 
-	PopPerMonitorDpiAwareness(DpiContext)
 	DragResizeWindow(Constraint)
 }
 
 DragResizeWindow(ResizeFrom := "") {
 	DpiContext := PushPerMonitorDpiAwareness()
-	CoordMode, Mouse
-	SetWinDelay, 0 ; Reduce the WinDelay to make the dragging smoother.
+	CoordMode "Mouse", "Screen"
+	SavedWinDelay := A_WinDelay
+	SetWinDelay 0
 
-	MouseGetPos, MouseLastX, MouseLastY, MouseWin
+	MouseGetPos &MouseLastX, &MouseLastY, &MouseWin
 
-	if (IsProtectedWindow(MouseWin)) {
-		PopPerMonitorDpiAwareness(DpiContext)
-		Return
-	}
-
-	; Abort if the window is maximized.
-	WinGet, WinStatus, MinMax, ahk_id %MouseWin%
-	if (WinStatus != 0) {
-		PopPerMonitorDpiAwareness(DpiContext)
-		Return
-	}
-
-	; Sends middle mouse button click to cancel any action that was started
-	; by the initial click. (Useful in chrome and firefox.)
-	GetKeyState, MButtonState, MButton
-	if (MButtonState = "D") {
-		Send {MButton down}
-		Send {MButton up}
-	}
-
-	While GetKeyState("RButton", "P") {
-		MouseGetPos, MouseX, MouseY
-		if ((MouseX == MouseLastX) and (MouseY == MouseLastY)) {
-			Continue
+	try {
+		if IsProtectedWindow(MouseWin) {
+			return
 		}
 
-		WinGetPos, X, Y, W, H, ahk_id %MouseWin%
-
-		if ((not ResizeFrom) or (ResizeFrom == "BottomRight")) {
-			WinMove, ahk_id %MouseWin%,,,, W + MouseX - MouseLastX, H + MouseY - MouseLastY
-		} else if (ResizeFrom == "Bottom") {
-			WinMove, ahk_id %MouseWin%,,,,, H + MouseY - MouseLastY
-		} else if (ResizeFrom == "BottomLeft") {
-			WinMove, ahk_id %MouseWin%,
-			       , X + MouseX - MouseLastX,, W - MouseX + MouseLastX, H + MouseY - MouseLastY
-		} else if (ResizeFrom == "Left") {
-			WinMove, ahk_id %MouseWin%,
-			       , X + MouseX - MouseLastX,, W - MouseX + MouseLastX
-		} else if (ResizeFrom == "TopLeft") {
-			WinMove, ahk_id %MouseWin%,
-			       , X + MouseX - MouseLastX, Y + MouseY - MouseLastY
-			       , W - MouseX + MouseLastX, H - MouseY + MouseLastY
-		} else if (ResizeFrom == "Top") {
-			WinMove, ahk_id %MouseWin%,,, Y + MouseY - MouseLastY,, H - MouseY + MouseLastY
-		} else if (ResizeFrom == "TopRight") {
-			WinMove, ahk_id %MouseWin%,,
-			       , Y + MouseY - MouseLastY, W + MouseX - MouseLastX, H - MouseY + MouseLastY
-		} else if (ResizeFrom == "Right") {
-			WinMove, ahk_id %MouseWin%,,,, W + MouseX - MouseLastX
+		if WinGetMinMax(WindowId(MouseWin)) != 0 {
+			return
 		}
 
-		MouseLastX := MouseX
-		MouseLastY := MouseY
-	}
+		while GetKeyState("RButton", "P") {
+			MouseGetPos &MouseX, &MouseY
+			if (MouseX == MouseLastX && MouseY == MouseLastY) {
+				continue
+			}
 
-	PopPerMonitorDpiAwareness(DpiContext)
+			WinGetPos &X, &Y, &W, &H, WindowId(MouseWin)
+
+			if (!ResizeFrom || ResizeFrom == "BottomRight") {
+				WinMove , , W + MouseX - MouseLastX, H + MouseY - MouseLastY, WindowId(MouseWin)
+			} else if (ResizeFrom == "Bottom") {
+				WinMove , , , H + MouseY - MouseLastY, WindowId(MouseWin)
+			} else if (ResizeFrom == "BottomLeft") {
+				WinMove X + MouseX - MouseLastX, , W - MouseX + MouseLastX, H + MouseY - MouseLastY, WindowId(MouseWin)
+			} else if (ResizeFrom == "Left") {
+				WinMove X + MouseX - MouseLastX, , W - MouseX + MouseLastX, , WindowId(MouseWin)
+			} else if (ResizeFrom == "TopLeft") {
+				WinMove X + MouseX - MouseLastX, Y + MouseY - MouseLastY, W - MouseX + MouseLastX, H - MouseY + MouseLastY, WindowId(MouseWin)
+			} else if (ResizeFrom == "Top") {
+				WinMove , Y + MouseY - MouseLastY, , H - MouseY + MouseLastY, WindowId(MouseWin)
+			} else if (ResizeFrom == "TopRight") {
+				WinMove , Y + MouseY - MouseLastY, W + MouseX - MouseLastX, H - MouseY + MouseLastY, WindowId(MouseWin)
+			} else if (ResizeFrom == "Right") {
+				WinMove , , W + MouseX - MouseLastX, , WindowId(MouseWin)
+			}
+
+			MouseLastX := MouseX
+			MouseLastY := MouseY
+		}
+	} finally {
+		SetWinDelay SavedWinDelay
+		PopPerMonitorDpiAwareness(DpiContext)
+	}
 }
 
 InteractiveWindowMove(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
+	WinGetPos &X, &Y, &W, &H, WindowId(Window)
 
-	InputBox, Size, Window Size, Enter window size (W/H) or (*Mult),, 235, 125
-	If (ErrorLevel) {
-		Return
+	SizeResult := InputBox("Enter window size (W/H) or (*Mult)", "Window Size", "w235 h125")
+	if (SizeResult.Result != "OK") {
+		return
 	}
+	Size := SizeResult.Value
 
-	if (RegExMatch(Size, "^(\*\d+|\*\d*\.\d+)$")) {
-		WinGetPos, X, Y, W, H, ahk_id %Window%
-		Mult := StrSplit(Size, ["*"])[2]
+	if RegExMatch(Size, "^(\*\d+|\*\d*\.\d+)$") {
+		Mult := StrSplit(Size, "*")[2]
 		W := W * Mult
 		H := H * Mult
 	} else {
@@ -283,48 +285,58 @@ InteractiveWindowMove(Window) {
 			Size := "640x480"
 		} else if (Size == "fullscreen" || Size == "full") {
 			FullscreenWindow(Window, GetMouseMonitor())
-			Return
+			return
 		}
 
-		SizeSplit := StrSplit(Size, [",", "/", "x", A_Space])
-		W := SizeSplit[1]
-		H := SizeSplit[2]
+		ParseOptionalPair(Size, &W, &H, W, H)
+		if !(IsNumber(W) && IsNumber(H)) {
+			MsgBox "Window size has to be numbers, e.g. 1280x720."
+			return
+		}
 	}
 
-	InputBox, Pos, Window Position, Enter window position (X/Y),, 200, 125
-	if (ErrorLevel) {
-		Return
+	PosResult := InputBox("Enter window position (X/Y)", "Window Position", "w200 h125")
+	if (PosResult.Result != "OK") {
+		return
+	}
+	Pos := PosResult.Value
+
+	ParseOptionalPair(Pos, &X, &Y, X, Y)
+	if !(IsNumber(X) && IsNumber(Y)) {
+		MsgBox "Window position has to be numbers, e.g. 100,100."
+		return
 	}
 
-	PosSplit := StrSplit(Pos, [",", "/", "x", A_Space])
-	X := PosSplit[1]
-	Y := PosSplit[2]
-
-	WinMove, ahk_id %Window%,, X, Y, W, H
+	WinMove X, Y, W, H, WindowId(Window)
 }
 
 InteractiveWindowTransparency(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	InputBox, Transparency, Window Transparency, Enter transparency (0-100),, 200, 125
-	if (ErrorLevel) {
-		Return
+	TransparencyResult := InputBox("Enter transparency (0-100)", "Window Transparency", "w200 h125")
+	if (TransparencyResult.Result != "OK") {
+		return
+	}
+	Transparency := TransparencyResult.Value
+
+	if !RegExMatch(Transparency, "^(100(?:\.0+)?|[1-9]?\d(?:\.\d+)?)$") {
+		MsgBox "Transparency has to be a number between 0 and 100."
+		return
 	}
 
-	if (!RegExMatch(Transparency, "^(100(?:\.0+)?|[1-9]?\d(?:\.\d+)?)$")) {
-		MsgBox Transparency has to be a number between "0" and "100".
-		Return
-	}
-
-	Value := (Transparency / 100) * 255
-	WinSet, Transparent, %Value%, ahk_id %Window%
+	Value := Round((Transparency / 100) * 255)
+	WinSetTransparent Value, WindowId(Window)
 }
 
 CenterWindow(Window, MonitorIndex) {
-	WinGetPos, WinX, WinY, WinWidth, WinHeight, ahk_id %Window%
-	SysGet, Mon, Monitor, %MonitorIndex%
+	if (Window == "") {
+		return
+	}
+
+	WinGetPos ,, &WinWidth, &WinHeight, WindowId(Window)
+	MonitorGet MonitorIndex, &MonLeft, &MonTop, &MonRight, &MonBottom
 
 	MonWidth := MonRight - MonLeft
 	MonHeight := MonBottom - MonTop
@@ -332,60 +344,90 @@ CenterWindow(Window, MonitorIndex) {
 	X := (MonWidth / 2) - (WinWidth / 2) + MonLeft
 	Y := (MonHeight / 2) - (WinHeight / 2) + MonTop
 
-	WinMove, ahk_id %Window%,, X, Y
+	WinMove X, Y, , , WindowId(Window)
 }
 
 FullscreenWindow(Window, MonitorIndex) {
-	WinGetPos, WinX, WinY, WinWidth, WinHeight, ahk_id %Window%
-	SysGet, Mon, Monitor, %MonitorIndex%
+	if (Window == "") {
+		return
+	}
+
+	global G_FullscreenRestore
+
+	; Prune dead HWNDs so restore state does not accumulate for closed windows.
+	DeadKeys := []
+	for WindowKey in G_FullscreenRestore {
+		if !WinExist("ahk_id " WindowKey) {
+			DeadKeys.Push(WindowKey)
+		}
+	}
+
+	for WindowKey in DeadKeys {
+		G_FullscreenRestore.Delete(WindowKey)
+	}
+
+	WindowKey := String(Window)
+	if (G_FullscreenRestore.Has(WindowKey) && IsWindowFullscreenOnMonitor(Window, MonitorIndex)) {
+		RestoreBounds := G_FullscreenRestore[WindowKey]
+		G_FullscreenRestore.Delete(WindowKey)
+		WinMove RestoreBounds.X, RestoreBounds.Y, RestoreBounds.W, RestoreBounds.H, WindowId(Window)
+		return
+	}
+
+	WinGetPos &WinX, &WinY, &WinW, &WinH, WindowId(Window)
+	G_FullscreenRestore[WindowKey] := {
+		X: WinX,
+		Y: WinY,
+		W: WinW,
+		H: WinH,
+	}
+
+	MonitorGet MonitorIndex, &MonLeft, &MonTop, &MonRight, &MonBottom
 
 	MonWidth := MonRight - MonLeft
 	MonHeight := MonBottom - MonTop
 
-	X := (MonWidth / 2) - (WinWidth / 2) + MonLeft
-	Y := (MonHeight / 2) - (WinHeight / 2) + MonTop
-
-	WinMove, ahk_id %Window%,, MonLeft, MonTop, MonWidth, MonHeight
+	WinMove MonLeft, MonTop, MonWidth, MonHeight, WindowId(Window)
 }
 
-; endregion
+; #endregion
 
 ; --------------------------------------------------------------------
-; region Window State Functions
+; #region Window State Functions
 
 ToggleWindowAlwaysOnTop(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	WinGet, ExStyle, ExStyle, ahk_id %Window%
+	ExStyle := WinGetExStyle(WindowId(Window))
 	if (ExStyle & 0x8) {
-		SetWindowAlwaysOnTop(Window, "Off")
+		SetWindowAlwaysOnTop(Window, false)
 	} else {
-		SetWindowAlwaysOnTop(Window, "On")
+		SetWindowAlwaysOnTop(Window, true)
 	}
 }
 
-SetWindowAlwaysOnTop(Window, State := "On") {
+SetWindowAlwaysOnTop(Window, State := true) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	WinSet, AlwaysOnTop, %State%, ahk_id %Window%
+	WinSetAlwaysOnTop State ? 1 : 0, WindowId(Window)
 
 	; Move the window to the bottom when disabling AlwaysOnTop to make sure it's
-	; not obscuring the active-window.
-	if (State == "Off") {
-		WinGet, ActiveWindow,, A
+	; not obscuring the active window.
+	if !State {
+		ActiveWindow := WinExist("A")
 		if (ActiveWindow != Window) {
-			WinSet, Bottom,, ahk_id %Window%
+			WinMoveBottom WindowId(Window)
 		}
 	}
 }
 
 ToggleWindowCaption(Window, KeepInnerSize := false) {
 	if (Window == "") {
-		Return
+		return
 	}
 
 	BorderStyle := GetWindowBorderStyle(Window)
@@ -400,38 +442,36 @@ ToggleWindowCaption(Window, KeepInnerSize := false) {
 
 SetWindowCaption(Window, Enable := true, KeepInnerSize := false) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	; Set the WS_DLGFRAME instead of WS_CAPTION because WS_CAPTION will mess with the WS_BORDER
+	; Set WS_DLGFRAME instead of WS_CAPTION because WS_CAPTION will mess with the WS_BORDER
 	; style. WS_CAPTION will also resize the window by 1 pixel in all directions.
-	if (Enable) {
-		WinSet, Style, +0x400000, ahk_id %Window% ; Enable WS_DLGFRAME.
+	if Enable {
+		WinSetStyle "+0x400000", WindowId(Window)
 	} else {
-		WinSet, Style, -0x400000, ahk_id %Window% ; Disable WS_DLGFRAME.
+		WinSetStyle "-0x400000", WindowId(Window)
 	}
 
-	if (KeepInnerSize) {
-		; Don't change teh window size while it's maximized.
-		WinGet, WinStatus, MinMax, ahk_id %Window%
-		if (WinStatus != 0) {
-			Return
+	if KeepInnerSize {
+		if WinGetMinMax(WindowId(Window)) != 0 {
+			return
 		}
 
-		Sleep 10 ; Wait for the window style to update.
+		Sleep 10
 
-		WinGetPos, X, Y, W, H, ahk_id %Window%
-		if (Enable) {
-			WinMove, ahk_id %Window%,, X, Y - 23, W, H + 23
+		WinGetPos &X, &Y, &W, &H, WindowId(Window)
+		if Enable {
+			WinMove X, Y - 23, W, H + 23, WindowId(Window)
 		} else {
-			WinMove, ahk_id %Window%,, X, Y + 23, W, H - 23
+			WinMove X, Y + 23, W, H - 23, WindowId(Window)
 		}
 	}
 }
 
 ToggleWindowBorders(Window, KeepInnerSize := false) {
 	if (Window == "") {
-		Return
+		return
 	}
 
 	BorderStyle := GetWindowBorderStyle(Window)
@@ -447,42 +487,42 @@ ToggleWindowBorders(Window, KeepInnerSize := false) {
 
 SetWindowBorders(Window, Enable := true, KeepInnerSize := false) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	; Changing WS_SIZEBOX on a maximized window can cause unpredictable behavior.
-	WinGet, WinStatus, MinMax, ahk_id %Window%
-	if (WinStatus != 0) {
-		Return
+	if WinGetMinMax(WindowId(Window)) != 0 {
+		return
 	}
 
-	if (Enable) {
-		WinSet, Style, +0xC00000, ahk_id %Window% ; Enable WS_CAPTION.
-		WinSet, Style, +0x40000, ahk_id %Window% ; Enable WS_SIZEBOX.
+	if Enable {
+		WinSetStyle "+0xC00000", WindowId(Window)
+		WinSetStyle "+0x40000", WindowId(Window)
 	} else {
-		WinSet, Style, -0xC00000, ahk_id %Window% ; Enable WS_CAPTION.
-		WinSet, Style, -0x40000, ahk_id %Window% ; Disable WS_SIZEBOX.
+		WinSetStyle "-0xC00000", WindowId(Window)
+		WinSetStyle "-0x40000", WindowId(Window)
 	}
 
-	Sleep 10 ; Wait for the window style to update.
+	Sleep 10
 
-	if (KeepInnerSize) {
-		WinGetPos, X, Y, W, H, ahk_id %Window%
-		if (Enable) {
-			WinMove, ahk_id %Window%,, X - 8, Y - 31, W + 16, H + 39
+	if KeepInnerSize {
+		WinGetPos &X, &Y, &W, &H, WindowId(Window)
+		if Enable {
+			WinMove X - 8, Y - 31, W + 16, H + 39, WindowId(Window)
 		} else {
-			WinMove, ahk_id %Window%,, X + 8, Y + 31, W - 16, H - 39
+			WinMove X + 8, Y + 31, W - 16, H - 39, WindowId(Window)
 		}
 	} else {
-		; Make sure the window is refreshed after changing WS_SIZEBOX.
 		NudgeWindow(Window)
 	}
 }
 
 SetWindowRegion(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
+
+	CoordMode "Mouse", "Window"
+	CoordMode "ToolTip", "Window"
 
 	; The window region doesn't hide the borders so make sure they are
 	; disabled before starting.
@@ -491,208 +531,287 @@ SetWindowRegion(Window) {
 		SetWindowBorders(Window, false, true)
 	}
 
-	WinGetPos,,, W, H, ahk_id %Window%
+	WinGetPos ,, &W, &H, WindowId(Window)
 
-	; Show tooltip message and get regions TOP-LEFT corner.
-	ToolTip Select TOP-LEFT Corner, 0, -25
-	KeyWait, LButton, D
-	MouseGetPos, MouseStartX, MouseStartY
-	KeyWait, LButton
+	; Show tooltip message and get the region's top-left corner.
+	ToolTip "Select TOP-LEFT Corner", 0, -25
+	KeyWait "LButton", "D"
+	MouseGetPos &MouseStartX, &MouseStartY
+	KeyWait "LButton"
 
-	; Show tooltip message and get regions BOTTOM-RIGHT corner.
-	ToolTip Select BOTTOM-RIGHT Corner, W - 166, H + 5
-	KeyWait, LButton, D
-	MouseGetPos, MouseEndX, MouseEndY
-	KeyWait, LButton
+	; Show tooltip message and get the region's bottom-right corner.
+	ToolTip "Select BOTTOM-RIGHT Corner", W - 166, H + 5
+	KeyWait "LButton", "D"
+	MouseGetPos &MouseEndX, &MouseEndY
+	KeyWait "LButton"
 
-	ToolTip ; Clear the tooltip.
+	ToolTip()
 
 	RegionWidth := MouseEndX - MouseStartX
 	RegionHeight := MouseEndY - MouseStartY
 
-	WinSet, Region, %MouseStartX%-%MouseStartY% W%RegionWidth% H%RegionHeight%, ahk_id %Window%
-	WinActivate, ahk_id %Window% ; Refocus the window in case it was lost during region setup.
+	WinSetRegion MouseStartX "-" MouseStartY " W" RegionWidth " H" RegionHeight, WindowId(Window)
+	WinActivate WindowId(Window)
 }
 
 ClearWindowRegion(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	; Reset the borders to work more consistently with SetWindowRegion.
 	BorderStyle := GetWindowBorderStyle(Window)
 	if (BorderStyle == "NoBorders") {
 		SetWindowBorders(Window, true, true)
 	}
 
-	WinSet, Region,, ahk_id %Window%
+	WinSetRegion , WindowId(Window)
 	NudgeWindow(Window)
 }
 
-; endregion
+; #endregion
 
 ; --------------------------------------------------------------------
-; region Utility Functions
+; #region Utility Functions
 
 PrintHelp() {
-	Text := "Pause + Esc:`t`t" . " Toggle AHK-WinUtil on/off"
-	Text := Text . "`n" . "Pause + H:`t`t" . " Print AHK-WinUtil help"
-	Text := Text . "`n" . "Pause + R:`t`t" . " Reload AHK-WinUtil"
-	Text := Text . "`n" . "Pause + I:`t`t" . " Print active-window information"
-	Text := Text . "`n" . "Pause + Caps:`t`t" . " Toggle caps lock mode"
+	global G_HelpGui
+	global G_Version
 
-	Text := Text . "`n"
-	Text := Text . "`n" . "MMouse + LMouse:`t" . " Drag mouse-window"
-	Text := Text . "`n" . "MMouse + RMouse:`t" . " Drag-resize mouse-window"
+	Text := "Pause + Esc:`t`t Toggle AHK-WinUtil on/off"
+	Text .= "`n" "Pause + H:`t`t Print AHK-WinUtil help"
+	Text .= "`n" "Pause + R:`t`t Reload AHK-WinUtil"
+	Text .= "`n" "Pause + I:`t`t Print mouse-window information"
+	Text .= "`n" "Pause + Caps:`t`t Toggle caps lock mode"
 
-	Text := Text . "`n"
-	Text := Text . "`n" . "Win + MMouse:`t`t" . " Toggle mouse-window always-on-top"
-	Text := Text . "`n" . "Win + LMouse:`t`t" . " Toggle mouse-window caption"
-	Text := Text . "`n" . "Win + RMouse:`t`t" . " Toggle mouse-window borders"
-	Text := Text . "`n" . "Shift-Win + LMouse:`t" . " Toggle mouse-window caption (inner size)"
-	Text := Text . "`n" . "Shift-Win + RMouse:`t" . " Toggle mouse-window borders (inner size)"
+	Text .= "`n"
+	Text .= "`n" "MMouse + LMouse:`t Drag mouse-window"
+	Text .= "`n" "MMouse + RMouse:`t Drag-resize mouse-window"
 
-	Text := Text . "`n"
-	Text := Text . "`n" . "Shift-Win + Z:`t`t" . " Set window region on active-window"
-	Text := Text . "`n" . "Shift-Win + X:`t`t" . " Clear window region on active-window"
+	Text .= "`n"
+	Text .= "`n" "Win + MMouse:`t`t Toggle mouse-window always-on-top"
+	Text .= "`n" "Win + LMouse:`t`t Toggle mouse-window caption"
+	Text .= "`n" "Win + RMouse:`t`t Toggle mouse-window borders"
+	Text .= "`n" "Shift-Win + LMouse:`t Toggle mouse-window caption (inner size)"
+	Text .= "`n" "Shift-Win + RMouse:`t Toggle mouse-window borders (inner size)"
 
-	Text := Text . "`n"
-	Text := Text . "`n" . "Win + W:`t`t`t" . " Close active-window"
-	Text := Text . "`n" . "Win + A:`t`t`t" . " Toggle active-window always-on-top"
-	Text := Text . "`n" . "Win + S:`t`t`t" . " Set window size and position"
-	Text := Text . "`n" . "Win + T:`t`t`t" . " Set window transparency"
-	Text := Text . "`n" . "Win + C:`t`t`t" . " Center active-window on mouse monitor"
-	Text := Text . "`n" . "Win + F:`t`t`t" . " Fullscreen active-window on mouse monitor"
+	Text .= "`n"
+	Text .= "`n" "Shift-Win + Z:`t`t Set window region on active-window"
+	Text .= "`n" "Shift-Win + X:`t`t Clear window region on active-window"
 
-	Text := Text . "`n"
-	Text := Text . "`n" . "Shift-Ctrl-Alt + LMouse:`t" . " Spam click left mouse button"
+	Text .= "`n"
+	Text .= "`n" "Win + W:`t`t Close active-window"
+	Text .= "`n" "Win + A:`t`t`t Toggle active-window always-on-top"
+	Text .= "`n" "Win + S:`t`t`t Set window size and position"
+	Text .= "`n" "Win + T:`t`t`t Set window transparency"
+	Text .= "`n" "Win + C:`t`t`t Center active-window on mouse monitor"
+	Text .= "`n" "Win + F:`t`t`t Fullscreen active-window on mouse monitor"
 
-	Gui, Destroy
+	Text .= "`n"
+	Text .= "`n" "Shift-Ctrl-Alt + LMouse:`t Spam click left mouse button"
 
-	Gui, Font, s10, Segoe UI
-	Gui, Add, Text,, %Text%
-	Gui, Add, Text, w450 +Center cGray, `nMade by Kim Simonsen (2021)
-	Gui, Show,, AHK-WinUtil v%G_Version% - Help
+	if IsObject(G_HelpGui) {
+		try G_HelpGui.Destroy()
+	}
 
-	; Close the window when you hit Escape.
-	return
-	GuiEscape:
-	Gui, Destroy
-	return
+	G_HelpGui := Gui(, "AHK-WinUtil v" G_Version " - Help")
+	G_HelpGui.SetFont("s10", "Segoe UI")
+	G_HelpGui.Add("Text",, Text)
+	G_HelpGui.Add("Text", "w450 Center cGray", "`nMade by Kim Simonsen (2026)")
+	G_HelpGui.OnEvent("Close", HelpGui_Close)
+	G_HelpGui.OnEvent("Escape", HelpGui_Close)
+	G_HelpGui.Show()
+}
+
+HelpGui_Close(GuiObj, *) {
+	global G_HelpGui
+	G_HelpGui := 0
+	GuiObj.Destroy()
 }
 
 PrintWindowInfo(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	WinGet, Process, ProcessName, ahk_id %Window%
-	WinGetTitle, Title, ahk_id %Window%
-	WinGetClass, Class, ahk_id %Window%
-	WinGet, WinStyle, Style, ahk_id %Window%
-	WinGetPos, X, Y, Width, Height, ahk_id %Window%
+	Process := WinGetProcessName(WindowId(Window))
+	Title := WinGetTitle(WindowId(Window))
+	Class := WinGetClass(WindowId(Window))
+	WinStyle := WinGetStyle(WindowId(Window))
+	WinGetPos &X, &Y, &Width, &Height, WindowId(Window)
 
-	Text := "Process: " . Process
-	Text := Text . "`n" . "Title: " . Title
-	Text := Text . "`n" . "Class: " . Class
-	Text := Text . "`n" . "Style: " . WinStyle
+	Text := "Process: " Process
+	Text .= "`n" "Title: " Title
+	Text .= "`n" "Class: " Class
+	Text .= "`n" "Style: " WinStyle
 
-	Text := Text . "`n"
-	Text := Text . "`n" . "X: " . X . ", Y: " . Y
-	Text := Text . "`n" . "W: " . Width . ", H: " . Height
+	Text .= "`n"
+	Text .= "`n" "X: " X ", Y: " Y
+	Text .= "`n" "W: " Width ", H: " Height
 
-	MsgBox, 0, Window Information, %Text%
+	MsgBox(Text, "Window Information")
 }
 
 CloseWindow(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	WinClose, ahk_id %Window%
+	WinClose WindowId(Window)
 }
 
-; endregion
+ToggleCapsLockRebind() {
+	global G_CapsLockRebind
+	G_CapsLockRebind := !G_CapsLockRebind
+}
+
+; #endregion
 
 ; --------------------------------------------------------------------
-; region Helper Functions
+; #region Helper Functions
 
-; Returns the 'active-window' by default. Passing "MouseWin" as a string
-; will return the 'mouse-window'. You can also pass an 'ahk_id' and it'll be passed through.
+WindowId(Window) {
+	return "ahk_id " Window
+}
+
+IsWindowFullscreenOnMonitor(Window, MonitorIndex) {
+	WinGetPos &WinX, &WinY, &WinW, &WinH, WindowId(Window)
+	MonitorGet MonitorIndex, &MonLeft, &MonTop, &MonRight, &MonBottom
+
+	MonWidth := MonRight - MonLeft
+	MonHeight := MonBottom - MonTop
+	Tolerance := 1
+
+	return (Abs(WinX - MonLeft) <= Tolerance
+		&& Abs(WinY - MonTop) <= Tolerance
+		&& Abs(WinW - MonWidth) <= Tolerance
+		&& Abs(WinH - MonHeight) <= Tolerance)
+}
+
+ParseOptionalPair(Input, &First, &Second, DefaultFirst, DefaultSecond) {
+	First := DefaultFirst
+	Second := DefaultSecond
+
+	Input := Trim(Input)
+	if (Input == "") {
+		return
+	}
+
+	if RegExMatch(Input, "^(.*?)\s*(?:,|/|x|\s)\s*(.*?)$", &Match) {
+		if (Match[1] != "") {
+			First := Match[1]
+		}
+		if (Match[2] != "") {
+			Second := Match[2]
+		}
+	} else {
+		First := Input
+	}
+}
+
+; Returns the active window by default. Passing "MouseWin" returns the mouse window.
+; You can also pass an HWND and it will be passed through.
 GetWindow(Window := "") {
-	if (not Window) {
-		WinGet, Window,, A
+	if (Window == "") {
+		Window := WinExist("A")
 	} else if (Window == "MouseWin") {
-		MouseGetPos,,, Window
+		MouseGetPos &_, &_, &Window
 	}
 
-	if (IsProtectedWindow(Window)) {
-		Return ""
+	; WinExist returns 0 when there is no window, but callers check for "".
+	if (!Window || IsProtectedWindow(Window)) {
+		return ""
 	}
 
-	Return Window
+	return Window
+}
+
+IgnoreWindowErrors(Action) {
+	try {
+		Action()
+	} catch TargetError, OSError {
+		return
+	}
+}
+
+IsBrowserWindow(Window) {
+	static ChromiumBrowsers := ["chrome.exe", "msedge.exe", "brave.exe"]
+
+	if RegExMatch(WinGetClass(WindowId(Window)), "^Mozilla") {
+		return true
+	}
+
+	PName := StrLower(WinGetProcessName(WindowId(Window)))
+	for Browser in ChromiumBrowsers {
+		if (PName == Browser) {
+			return true
+		}
+	}
+
+	return false
 }
 
 ; Returns the window border style as a string.
 GetWindowBorderStyle(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	WinGet, WinStyle, Style, ahk_id %Window%
-	if (!(WinStyle & 0xC00000) and !(WinStyle & 0x40000)) {
-		Return "NoBorders"
+	WinStyle := WinGetStyle(WindowId(Window))
+	if (!(WinStyle & 0xC00000) && !(WinStyle & 0x40000)) {
+		return "NoBorders"
 	} else if (!(WinStyle & 0x400000)) {
-		Return "NoCaption"
+		return "NoCaption"
 	} else {
-		Return "Default"
+		return "Default"
 	}
 }
 
-; Protected Windows are core Windows UI elements that should probably be moved, resized, etc.
+; Protected Windows are core Windows UI elements that should probably not be moved, resized, etc.
 IsProtectedWindow(Window) {
-	WinGet, PName, ProcessName, ahk_id %Window%
-	StringLower, PName, PName
+	if !Window {
+		return false
+	}
+
+	PName := StrLower(WinGetProcessName(WindowId(Window)))
 
 	if (PName == "explorer.exe") {
-		WinGetTitle, Title, ahk_id %Window%
-		if ((Title == "") or (Title == "Task View") or (Title == "Program Manager")) {
-			Return True
+		Title := WinGetTitle(WindowId(Window))
+		if (Title == "" || Title == "Task View" || Title == "Program Manager") {
+			return true
 		}
-	} else if ((PName == "startmenuexperiencehost.exe")
-		or (PName == "searchapp.exe")
-		or (PName == "searchui.exe")
-		or (PName == "shellexperiencehost.exe")) {
-		Return True
+	} else if (PName == "startmenuexperiencehost.exe"
+		|| PName == "searchapp.exe"
+		|| PName == "searchui.exe"
+		|| PName == "shellexperiencehost.exe") {
+		return true
 	}
 
-	Return False
+	return false
 }
 
-; Nudges the window size to trigger a resize event. (This is required for
+; Nudge the window size to trigger a resize event. (This is required for
 ; some window operations to take effect.)
 NudgeWindow(Window) {
 	if (Window == "") {
-		Return
+		return
 	}
 
-	; Temporarily disable the window delay to speed up the
-	; nudge operation and avoid flickering.
 	SavedWinDelay := A_WinDelay
-	SetWinDelay, 0
+	SetWinDelay 0
 
-	WinGetPos X, Y, Width, Height, ahk_id %Window%
-	WinMove, ahk_id %Window%,,,, Width, Height - 1
-	WinMove, ahk_id %Window%,,,, Width, Height
-
-	; Restore the original WinDelay.
-	SetWinDelay, %SavedWinDelay%
+	try {
+		WinGetPos &X, &Y, &Width, &Height, WindowId(Window)
+		WinMove , , Width, Height - 1, WindowId(Window)
+		WinMove , , Width, Height, WindowId(Window)
+	} finally {
+		SetWinDelay SavedWinDelay
+	}
 }
 
 MoveMouse(Units, Times := 1, Interval := 1) {
-	While (Times > 0) {
-		DllCall("mouse_event", uint, 1, int, Units, int, 0)
-		Times--
+	while (Times > 0) {
+		DllCall("mouse_event", "UInt", 1, "Int", Units, "Int", 0)
+		Times -= 1
 		Sleep Interval
 	}
 }
@@ -702,11 +821,11 @@ PushPerMonitorDpiAwareness() {
 	static User32 := DllCall("GetModuleHandle", "Str", "user32", "Ptr")
 	static SetThreadDpiAwarenessContext := User32 ? DllCall("GetProcAddress", "Ptr", User32, "AStr", "SetThreadDpiAwarenessContext", "Ptr") : 0
 
-	if (!SetThreadDpiAwarenessContext) {
-		Return 0
+	if !SetThreadDpiAwarenessContext {
+		return 0
 	}
 
-	Return DllCall(SetThreadDpiAwarenessContext, "Ptr", -3, "Ptr")
+	return DllCall(SetThreadDpiAwarenessContext, "Ptr", -3, "Ptr")
 }
 
 ; Restore the prior DPI context after drag operations finish.
@@ -714,22 +833,24 @@ PopPerMonitorDpiAwareness(DpiContext) {
 	static User32 := DllCall("GetModuleHandle", "Str", "user32", "Ptr")
 	static SetThreadDpiAwarenessContext := User32 ? DllCall("GetProcAddress", "Ptr", User32, "AStr", "SetThreadDpiAwarenessContext", "Ptr") : 0
 
-	if (SetThreadDpiAwarenessContext and DpiContext) {
+	if (SetThreadDpiAwarenessContext && DpiContext) {
 		DllCall(SetThreadDpiAwarenessContext, "Ptr", DpiContext, "Ptr")
 	}
 }
 
 GetMouseMonitor() {
-	CoordMode, Mouse, Screen
-	MouseGetPos, MouseX, MouseY
-	SysGet MonCount, MonitorCount
+	CoordMode "Mouse", "Screen"
+	MouseGetPos &MouseX, &MouseY
+	MonCount := MonitorGetCount()
 
-	Loop %MonCount% {
-		SysGet Mon, Monitor, %a_index%
-		if (MouseX >= MonLeft and MouseX <= MonRight and MouseY >= MonTop and MouseY <= MonBottom) {
-			return %a_index%
+	Loop MonCount {
+		MonitorGet A_Index, &MonLeft, &MonTop, &MonRight, &MonBottom
+		if (MouseX >= MonLeft && MouseX <= MonRight && MouseY >= MonTop && MouseY <= MonBottom) {
+			return A_Index
 		}
 	}
+
+	return 1
 }
 
-; endregion
+; #endregion

@@ -1,5 +1,5 @@
 # AHK-WinUtil
-My personal AutoHotkey script for Windows 10.
+My personal AutoHotkey v2 script for Windows 10.
 
 ## Keybindings
 Caps Lock has been rebound to `Ctrl+Shift+Alt` to act as an additional modifier key. This can be toggled on/off with `Pause + Caps`
